@@ -10,12 +10,13 @@ unless you set up webhooks or link it to Chronos Cloud (both optional).
 
 | | |
 |---|---|
-| Current release | **0.4.4** ([release notes](https://github.com/2090-labs/chronos-gateway-releases/releases)) |
-| Engine it bundles | Chronos **0.6.2** ([release](https://github.com/2090-labs/Chronos-DB/releases/tag/v0.6.2)) |
-| Status | Early (0.4). Try it on a staging copy of your database first. |
+| Current release | **0.5.0** ([release notes](https://github.com/2090-labs/chronos-gateway-releases/releases)) |
+| Engine it bundles | Chronos **0.9.0** ([release](https://github.com/2090-labs/Chronos-DB/releases/tag/v0.9.0)) |
+| Status | Early (0.5). Try it on a staging copy of your database first. |
 | New in 0.2.0 | [The console](#the-console): set it up, review and approve, and change the rules in your browser; [your own domain](#on-your-own-domain-over-https) with HTTPS. |
 | New in 0.2.1 | Console fixes: conflicts shown row by row with by-column settling, plain-word table names, "?" rows for tables Postgres hasn't analyzed. |
 | New in 0.2.2 | Install fixes: the installer shows the setup code the log shows, logs without color codes under systemd and Docker, and a connection check that says what to do with a self-signed Postgres certificate. |
+| New in 0.5.0 | **The Functional Source License, and safer defaults.** Free for any use but a competing hosted gateway; each release turns Apache-2.0 after two years. Breaking: TLS on both sides by default, developer keys with scopes (the key decides, not the body), and a Chronos Cloud link that only reads and sees counts unless told more. New: `chronos-gateway backup` and `restore`, `GET /metrics` and email to approvers, undo reconciled after a crash, open runs that survive an engine crash, high availability fenced by the lease epoch, a sentence on each held change, an undo report. Engine 0.9.0. See the [release notes](https://github.com/2090-labs/chronos-gateway-releases/releases) before upgrading. |
 | New in 0.4.4 | **More fixes from the audit.** A run's plain-words diff shows `(masked)` for a masked column; a deleted webhook's deliveries are dropped; a webhook's URL is never logged and its secret is kept sealed; a receiver that times out is tried once a pass, so the others go out meanwhile; a Chronos Cloud undo of a run is recorded in the run (its merges undone together); MongoDB tools write all of a call's documents or none, and count each write against `GATEWAY_RUN_STATEMENTS_PER_MINUTE` (a call past it is refused whole, 429); a new setup code works after a lockout; `deploy/compose.yaml` pulls `latest`. |
 | New in 0.4.3 | **Fixes from an audit.** A merge from Chronos Cloud of a run's world is an approval like any: of a run held or in conflict, at the `version` the person saw, into main (else 409 or 400). In `diffs` mode a cloud diff never returns SQL and a refusal loses its detail, so masked columns stay masked. A late approval that meets a conflict waits until the hold ends instead of being expired. The gateway listens while a first attach copies the database. MongoDB `$exists: 0` and `null` mean without the field. A console sign-in made with `GATEWAY_API_KEY` ends when that key changes (sign in again after upgrading). |
 | New in 0.4.2 | **A strict change waits on the database as it was:** a person's approval of a held run that sends payment, payout, transfer or refund effects is refused (409 `strict_target`, nothing merged) once other changes reached the database since the hold, as the engine's own strict proposals are; such a change is approved whole, never in part. Engine unchanged (0.6.2). |
@@ -46,6 +47,7 @@ unless you set up webhooks or link it to Chronos Cloud (both optional).
 - [Other databases](#other-databases): MySQL, MariaDB, MongoDB, and several at once
 - [Run an agent](#run-an-agent)
 - [Approve a held change](#approve-a-held-change)
+- [Held side effects](#held-side-effects): an email or API call that goes out only once its change is approved
 - [The console](#the-console)
 - [Use it from your code](#use-it-from-your-code)
 - [API at a glance](#api-at-a-glance)
@@ -69,7 +71,7 @@ A few words first:
 | Run | One agent task for one tenant. It has its own token and ends after a set time (1 hour by default). |
 | World | A run's private copy of the data, holding only its tenant's rows. The agent reads and writes here, never in Postgres. |
 | Propose | Ask for a run's changes to be written to Postgres. |
-| Merge policy | The rules a proposed change must keep to be written without a person. By default: no deletes, at most 500 rows (more in [Configuration](#configuration)). |
+| Merge policy | The rules a proposed change must keep to be written without a person. By default: no deletes, at most 25 rows, so a run within those merges with no person; `review_every = true` holds every change, for the AI reviewer first if one is set (more in [Configuration](#configuration)). |
 | Held | A proposed change that broke a rule. It waits for a person to approve or reject it. |
 
 What happens, step by step:
@@ -141,9 +143,10 @@ curl -fsSL https://github.com/2090-labs/chronos-gateway-releases/releases/latest
 What the installer does, in order:
 
 1. Downloads the gateway and its engine for your CPU.
-2. Checks each download against the `SHA256SUMS` file of its release. With `CHRONOS_VERIFY=1` it also checks each
-   one's cosign signature: made by Chronos's release account, through Google's sign-in. On a mismatch or a missing
-   signature it stops and installs nothing.
+2. Checks each download against the `SHA256SUMS` file of its release, and, when cosign is installed, each one's
+   cosign signature: made by Chronos's release account, through Google's sign-in. Without cosign it warns and goes on
+   with the checksums alone; `CHRONOS_VERIFY=1` refuses to install without the signatures, `CHRONOS_VERIFY=0` skips
+   them. On a mismatch or a missing signature it stops and installs nothing.
 3. Runs both binaries once (`--version`), so a build that can't run on this machine is never put in place.
 4. Moves them into place. With `--service`, writes the systemd unit and settings, starts the service, and waits
    until it answers.
@@ -171,7 +174,7 @@ Installer options:
 | `--uninstall` | Remove the service and the binaries. Keeps the data and the settings. |
 | `CHRONOS_GATEWAY_PREFIX` | Where the binaries go. Default `/usr/local` as root, else `~/.local`. |
 | `CHRONOS_GATEWAY_VERSION` | A release tag such as `v0.4.4`. Default: the release the script came from. |
-| `CHRONOS_VERIFY=1` | Also check each download's signature with cosign (gateway 0.2.6 and later; the engine it bundles is signed too). |
+| `CHRONOS_VERIFY` | Unset: check each download's cosign signature when cosign is installed, warn when it isn't. `1`: require the signatures (and cosign). `0`: skip them. Signed from gateway 0.2.6; the engine it bundles is signed too. |
 | `CHRONOS_GATEWAY_BASE_URL`, `CHRONOS_ENGINE_BASE_URL` | Download from a mirror instead of GitHub. |
 
 `sudo` drops environment variables, so pass them through `env`:
@@ -274,6 +277,23 @@ The gateway itself still listens on this machine only; Caddy is what the network
 plain Docker, put your own TLS proxy (Caddy, nginx, a load balancer) in front of port 7400 and set
 `GATEWAY_DOMAIN` (or `GATEWAY_PUBLIC_URL`) to the address people use.
 
+**Or TLS in the gateway itself.** Give it a certificate and its key, PEM files the gateway's user can read:
+
+```bash
+GATEWAY_LISTEN=0.0.0.0:7400
+GATEWAY_TLS_CERT=/etc/chronos-gateway/tls/fullchain.pem   # the certificate, then its chain
+GATEWAY_TLS_KEY=/etc/chronos-gateway/tls/privkey.pem
+```
+
+It then answers https only (HTTP/1.1, so a WebSocket upgrade still works), and `GATEWAY_PUBLIC_URL` defaults to
+`https://`. It reads the files at start: restart it after renewing the certificate.
+
+**Plain http beyond this machine is refused.** From this release the gateway won't start when `GATEWAY_LISTEN` is
+an address other machines reach and it has no TLS of its own: tokens and approval links would cross the network
+readable. Give it TLS as above, or, when a TLS proxy in front is the only thing that reaches it, set
+`GATEWAY_ALLOW_PLAIN_HTTP=on` (it then logs a warning at start). The image and the Helm charts set it already, since
+they listen on all addresses inside a container behind a port publish or an ingress.
+
 ## Set it up in the console
 
 The console is the gateway's own admin page, at `/console` on its address. On a new gateway it asks for the setup
@@ -329,6 +349,12 @@ curl -s localhost:7400/v1/status -H "Authorization: Bearer $KEY"
 `/v1/status` answers with the engine's state (`"configured": false` until you connect a Postgres), the merge policy,
 and run counts. To list or revoke keys: `chronos-gateway keys list` and `chronos-gateway keys revoke <id>`, with the
 same data folder (and user) as above.
+
+**Scopes.** The first key may do everything (`runs`, `approve`, `admin`): keep it for setting up. Later keys may
+only start and read runs unless you say otherwise: `keys create backend --scope runs`, `keys create reviews --scope
+approve`, `keys create ops --scope admin` (repeat `--scope` for more than one). Give the backend that runs agents a
+`runs` key, so a leaked one can't approve its own agents' changes. Only `admin` keys sign in to the console.
+`keys list` shows each key's scopes; keys made before scopes existed have all three.
 
 ## Connect your Postgres
 
@@ -434,14 +460,61 @@ With Compose: write the URL to `postgres-url.txt` next to `compose.yaml`, then `
 blocks in `compose.yaml`, add `GATEWAY_TABLES` and `GATEWAY_TENANT_COLUMN` to `.env`, and run `docker compose up -d`.
 
 At its first start the gateway attaches the tables and logs `attached leads, accounts from GATEWAY_SOURCE_FILE`
-(or the reason it couldn't). It copies the file into its data folder at every start, so a changed password is
-picked up at the next restart. This also works after you connected through the API: set `GATEWAY_SOURCE_FILE` to rotate the password.
+(or the reason it couldn't). The URL stays in that file only. The gateway reads it each time it starts the engine and
+hands it over in the engine's environment (`CHRONOS_SOURCE_URL`). It never copies the URL into its data folder, so a
+changed password is picked up at the next restart. This also works after you connected through the API: set
+`GATEWAY_SOURCE_FILE` to rotate the password. At its next start the gateway removes the `source.url` the API wrote, and
+logs that it did. An older gateway copied the file into `source.url`, and that copy is removed the same way.
 While it is set, `POST /v1/connect` takes `tables` only and refuses a `url`.
+
+The file may be readable by the gateway's group (a Kubernetes Secret mounted with `defaultMode: 0440`, or the
+`640 root:chronos-gateway` above). The engine only refuses such a file when it is handed the path, and here it is
+handed the URL. On Linux, a process's environment can be read by its own user and by root only, the same people
+who can read the data folder.
+
+### The engine's admin token from a file
+
+The gateway talks to its engine with an admin token. By default it makes one and keeps it in `engine.json` in the
+data folder (mode 600). To keep that token out of the data folder too, mount one and point
+`GATEWAY_ENGINE_TOKEN_FILE` at it. The token needs 24 characters or more (`openssl rand -hex 24`). The gateway reads it
+at each start and never writes it to `engine.json`. A token an older start kept there is dropped, with a log line.
+Every database's engine takes this same token, and each listens on loopback only, on a port of its own. The Helm
+chart's `engineToken.existingSecret` and the commented `engine_token` lines in `deploy/compose.yaml` set this up.
+
+## What a run can't do
+
+**Change a table's shape.** A run's SQL may run `CREATE TABLE`, `ALTER TABLE` or `DROP TABLE` in its own world, but
+its merge is refused, so the change never reaches your database:
+
+```
+55000: run_... changes the shape of table orders: an attached folder's tables keep Postgres's shape. Ship the change
+as a migration with your own tool (Liquibase, Flyway, Atlas, your framework's): DIFF WORLD run_... AS SQL writes it
+as SQL statements. Once Postgres has it, main takes it at the next refresh (added columns) or attach again; nothing
+was merged
+```
+
+A table the run made and filled is refused the same way (`0A000`: an attached folder has no tables of its own).
+Change the shape in your database, with your usual migrations: the next refresh takes columns added, dropped,
+renamed or retyped. A change to a key, to row-level security or to a generated column needs a new connect. (The
+message says Postgres even beside MySQL and MariaDB.)
+
+**Speak MySQL.** A run speaks Chronos's SQL, which is Postgres's dialect, beside every database: MySQL and MariaDB
+too. The gateway writes your database's own statements at the merge. So beside MySQL an agent writes:
+
+| MySQL (refused in a run) | In a run |
+|---|---|
+| ``select `name` from `orders` `` | `select "name" from orders` |
+| `select * from orders limit 20, 10` | `select * from orders limit 10 offset 20` |
+| `ifnull(note, '')` | `coalesce(note, '')` |
+
+**Run its own merge, fork or switch worlds.** `MERGE`, `USE`, `FORK`, `DISCARD`, `UNDO`, `RESTORE` and `CHECKOUT` are
+refused in a run's SQL: the run's propose and approval decide what is merged.
 
 ## Other databases
 
 The gateway works beside Postgres, MySQL, MariaDB and MongoDB. The URL says which: the same look, attach, runs,
-rules, approvals and undo follow. Agents write the same SQL whatever the database.
+rules, approvals and undo follow. Agents write the same SQL whatever the database: Postgres's dialect (see
+[What a run can't do](#what-a-run-cant-do)).
 
 | Database | Versions tested | URL |
 |---|---|---|
@@ -485,7 +558,14 @@ first, so nothing changes for a gateway with one database. The console has a pic
 **Undo.** A merged run can be put back for 30 days: `POST /v1/runs/:id/undo` with `{"preview": true}` says what
 would go back, in words, and which rows changed since; without it, it is done. A row someone changed since stays
 theirs unless you pass `"skip_changed": true` to undo the rest. A run undone that way (`partly_undone`) can be undone again once those rows hold what the run wrote; so can a run that ended `rejected`, `expired` or `discarded` after a part of it was approved, for what that part wrote. Emails and webhooks already sent are listed, not
-unsent.
+unsent. An undo puts back only rows this run's merges wrote, within those 30 days; it never touches other rows (a
+cascade or trigger under them is refused unless `"allow_cascade": true`).
+
+An undo cut off after the database wrote it (the gateway stopped, or its answer was lost) is found again: the
+gateway records its intent on the run before asking, and at the next start, or the next undo of that run, it asks
+the database (writing nothing) whether the run's rows are back. If they are, the run is recorded `undone` (or
+`partly_undone`) with the rows it put back and `"reconciled": true`; if not, the intent is dropped and the run can be
+undone again. A merge whose answer was lost is found the same way in the engine's history, however far back it is.
 
 ## Run an agent
 
@@ -525,6 +605,12 @@ Nothing has reached Postgres yet. The delete happened only in the run's world. A
 with the same token instead: they get the tools that work inside the world (`describe`, `find`, `sql`, `diff`,
 `merge_preview` and others), and none that merge, fork or drop worlds.
 
+**Tell a coding agent the rules.** [`agents/SKILL.md`](agents/SKILL.md) is an Agent Skill (for Claude Code, the
+Agent SDK and other tools that read skills): change data only in the run, check `diff`, propose once, stop and
+report a hold, never approve its own change, with every tool a run has. [`agents/AGENTS.md`](agents/AGENTS.md) is the
+same in a few lines for a repository's `AGENTS.md` or `CLAUDE.md`. Both are requests to the model. What enforces the
+rules is the gateway: a run's token can't merge or leave its world, and every change is checked against your rules.
+
 **See the changes**, in plain words and as rows:
 
 ```bash
@@ -548,6 +634,17 @@ curl -s localhost:7400/v1/runs/$RUN/propose -H "Authorization: Bearer $KEY" -H '
 
 A held change waits for a person for 3 days by default (`GATEWAY_HOLD_TTL`), then expires. There are two ways to
 decide it.
+
+**Told by email.** With `GATEWAY_SMTP_URL` (`smtp://user:pass@host:587`, STARTTLS; `smtps://user:pass@host:465`;
+`smtp://127.0.0.1:1025?tls=none` for a local catcher such as Mailpit), `GATEWAY_SMTP_FROM` and
+`GATEWAY_APPROVER_EMAILS` (comma-separated; with single sign-on and no list, the full addresses in
+`GATEWAY_OIDC_ALLOW`), each held change is one plain-text mail to each approver: what the agent meant to do, how
+many rows, why it was held, and a link. With single sign-on the link is to the change on `/approvals`, for a person
+who signs in, so nothing in the mail approves by itself; without it, the link opens the change in the console
+(`/console#/review/<run>`), where a person signs in to decide, as Slack's does. `GATEWAY_OPEN_LINKS=on` sends an
+approval link instead, usable once until `GATEWAY_OPEN_LINK_TTL` (4 hours) by whoever holds it. Mail goes out on its own, after the hold is recorded: a
+mail server that is down or slow never slows a propose. A mail that fails is logged and counted in `/metrics`, and
+not sent again. Unset, nothing is mailed.
 
 **From your backend or admin tool**, with the developer key:
 
@@ -576,7 +673,9 @@ your page:
 ```
 
 The widget shows the change in plain words, such as "Remove lead “Hooli”", with Approve and Reject buttons. The
-link works once, for 1 day by default (`GATEWAY_APPROVAL_TTL`), and approves only the version it was made for. For
+link works once, for 4 hours by default (`GATEWAY_OPEN_LINK_TTL`; ask for up to `GATEWAY_APPROVAL_TTL`, 1 day, with
+`expires_in`), and approves only the version it was made for. Without single sign-on whoever holds it decides, so
+show it only to the person it is for. For
 the widget to work, the user's browser must reach the gateway at `GATEWAY_PUBLIC_URL`, and your site's origin must
 be in `GATEWAY_ALLOWED_ORIGINS`. The widget fires `chronos-decided` and `chronos-error` events, and takes the CSS
 variables `--chronos-accent`, `--chronos-on-accent` (its text), `--chronos-radius` and `--chronos-font`.
@@ -616,6 +715,12 @@ With SSO set up:
   the widget on another site can't send the gateway's cookie.
 - A `slack` webhook's held message links to the change on `/approvals`, behind sign-in, instead of carrying a link
   that approves by itself.
+- Runs name the person who launched them (`launched_by`, on the run, its events and its undo report). Give
+  `POST /v1/runs` an `on_behalf_of` the gateway can check: `{"id_token": ...}` (an ID token your provider gave the
+  gateway's client for them) or `{"session": ...}` (their sign-in here). Or have the person make a key for their
+  agent with `POST /v1/keys/personal` while signed in: it starts runs only, every run is theirs, and it expires
+  (8 hours unless less is asked). A plain name is kept as unverified, and refused with `GATEWAY_OIDC_REQUIRE=on`. See
+  [the API](api.md#who-launched-a-run).
 
 A sign-in lasts 12 hours (`GATEWAY_OIDC_SESSION_TTL`). It is a cookie (`HttpOnly`, `SameSite=Lax`, and `Secure`
 when `GATEWAY_PUBLIC_URL` is `https://`). The gateway keeps only its hash, and checks the person against the allow
@@ -647,6 +752,57 @@ take only some. Each delivery is a JSON `POST` with a `Chronos-Event-Id` header 
 `Chronos-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">` header. Check it on the raw body with the
 clients' `verify_signature` (Python) or `verifySignature` (TypeScript). A delivery that doesn't get a 2xx answer is
 retried after 10 s, 1 min, 5 min, 30 min, 2 h and 6 h, then dropped. `GET /v1/events` lists past events.
+A webhook reaches public addresses only: its host is resolved at each delivery, and an address that is loopback,
+private, link-local (where cloud metadata answers) or reserved is refused, as is a redirect. For a receiver inside
+your network, name it in `GATEWAY_WEBHOOK_ALLOW` (host names, addresses or CIDR blocks, comma-separated:
+`hooks.internal,10.0.0.0/8`). Deliveries don't go through `HTTPS_PROXY`.
+
+## Held side effects
+
+An undo can put rows back; it can't unsend an email. So an agent doesn't send one: it writes, in its run, what is to
+be sent, and the gateway sends it only once the change that goes with it lands. A held change's email waits for the
+person; a rejected or expired change's is never sent.
+
+**Worked example: a refund email.** A support agent refunds order 1042 and drafts the customer's email. In its run:
+
+```sql
+update orders set status = 'refunded', refunded_cents = 4900 where id = 1042;
+notify on merge refunds, '{"to": "sam@example.com", "subject": "Your refund", "body": "We refunded $49.00 for order 1042."}';
+```
+
+`refunds` is a strict channel (as is any whose name starts with payment, payout, transfer or refund): the propose is held, `<chronos-approve>` shows
+the order change and the email beside it, and only a person approves it, within 15 minutes (the policy's
+`strict_window`). On approval the row reaches Postgres and the email is queued in the engine's outbox in the same
+merge; with `GATEWAY_EFFECTS` the gateway takes it from there:
+
+```bash
+GATEWAY_EFFECTS=refunds=https://billing.internal/chronos/refunds   # channel=URL, comma-separated; *= for any other
+GATEWAY_EFFECTS_SECRET=$(openssl rand -hex 32)                     # signs each delivery
+```
+
+The receiver (yours: the gateway sends no mail itself) gets one JSON `POST` per effect:
+`{id, channel, payload, world, approved, source, attempt}`, with `Idempotency-Key: <the effect's id>` and
+`Chronos-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">` signed with `GATEWAY_EFFECTS_SECRET`.
+It answers 2xx once it has sent the email; anything else, or no answer, is tried again after 10 s, 1 min, 5 min,
+30 min, 2 h and 6 h, then given up (`dead`) after `GATEWAY_EFFECTS_MAX_ATTEMPTS` (8). An answer lost on the way can
+bring the same effect twice: drop a repeat by its `Idempotency-Key`. A 30-line receiver in Python is in
+[`docs/examples/refund-email/receiver.py`](docs/examples/refund-email/receiver.py). Its check, and the same in TypeScript:
+
+```python
+from chronos_gateway import verify_signature
+ok = verify_signature(secret, request.headers["Chronos-Signature"], raw_body)   # the raw bytes, before parsing
+```
+
+```ts
+import { verifySignature } from "@chronosdb/gateway";
+const ok = await verifySignature(secret, req.headers["chronos-signature"], rawBody);
+```
+
+`GET /v1/effects?status=pending|delivered|dead` lists them: attempts, the last error, when it is tried next, and the
+receiver's answer kept as the receipt. Undoing the run later puts the order back as it was but lists the email in
+`effects_not_undone` (and in `GET /v1/runs/:id/undo`): it was sent. To leave time to take one back unsent, give the
+policy an `effects_delay`. Effects run on the leader alone with [high availability](docs/high-availability.md), and each is
+delivered at least once, never before its change is approved.
 
 ## The console
 
@@ -739,12 +895,17 @@ them too. Times take `60`, `60s`, `15m`, `1h` or `1d`. For limits, `0` means no 
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `GATEWAY_LISTEN` | `127.0.0.1:7400` (image: `0.0.0.0:7400`) | Address and port it listens on. |
+| `GATEWAY_LISTEN` | `127.0.0.1:7400` (image: `0.0.0.0:7400`) | Address and port it listens on. Beyond loopback it needs TLS of its own, or `GATEWAY_ALLOW_PLAIN_HTTP=on`. |
+| `GATEWAY_TLS_CERT`, `GATEWAY_TLS_KEY` | unset | Its own TLS: the certificate (with its chain) and its private key, PEM files. Both or neither. It then answers https only. See [On your own domain](#on-your-own-domain-over-https). |
+| `GATEWAY_ALLOW_PLAIN_HTTP` | `off` (image and charts: `on`) | `on`: start over plain http on an address other machines reach, for a TLS proxy in front. Without it, and without its own TLS, such an address is refused. |
 | `GATEWAY_PUBLIC_URL` | `https://` + `GATEWAY_DOMAIN`, else `http://` + `GATEWAY_LISTEN` (`http://localhost:7400` when it listens on all addresses) | How clients and browsers reach it. Used in `sql_url`, `mcp_url`, approval links, and the console (which only answers pages opened at this address). Use `https://` anywhere but this machine. |
 | `GATEWAY_DOMAIN` | unset | Its domain, behind HTTPS (`gateway.example.com`): sets `GATEWAY_PUBLIC_URL` to `https://<domain>`. Compose's `https` profile gets its certificate. |
 | `GATEWAY_DATA` | `gateway-data` (service: `/var/lib/chronos-gateway`, image: `/data`) | Its data folder. |
 | `GATEWAY_ALLOWED_ORIGINS` | none | Web origins allowed to call the approval endpoints from a browser, comma-separated (`https://app.example.com`). |
 | `GATEWAY_API_KEY` | unset | One more developer key to accept, besides those made with `keys create`. It can't be revoked with `keys revoke`: remove it and restart. |
+| `GATEWAY_METRICS_TOKEN` | unset | `GET /metrics` only with `Authorization: Bearer <it>`. Unset: a developer key, or from this machine when the gateway listens on loopback and no proxy forwarded the request. |
+| `GATEWAY_METRICS` | `protected` | `open`: `GET /metrics` to anyone who reaches the gateway, with no token. |
+| `GATEWAY_WEBHOOK_ALLOW` | none | Webhook receivers allowed on addresses that aren't public: host names, addresses or CIDR blocks, comma-separated (`hooks.internal,10.0.0.0/8`). Otherwise a webhook reaches public addresses only. |
 | `RUST_LOG` | `chronos_gateway=info` | Log detail, for example `chronos_gateway=debug`. |
 
 **The engine and your Postgres**
@@ -752,11 +913,13 @@ them too. Times take `60`, `60s`, `15m`, `1h` or `1d`. For limits, `0` means no 
 | Variable | Default | Meaning |
 |---|---|---|
 | `CHRONOS_BIN` | the engine the installer put beside it, else `chronos` on the `PATH` | The engine binary. |
-| `GATEWAY_REFRESH_EVERY` | `5m` | How often the engine takes Postgres's latest rows. |
+| `GATEWAY_REFRESH_EVERY` | `5m` (`1h` with `GATEWAY_FOLLOW` on, beside Postgres or MongoDB) | How often the engine reads the database's latest rows again. |
 | `GATEWAY_FOLLOW` | off | `on`: the engine also takes the database's changes about a second after they commit. Beside MongoDB: change streams, nothing to set up or clean up. Beside MySQL and MariaDB: not yet (refresh on the timer). Beside Postgres: through a logical replication slot. Needs `wal_level = logical` and a role with `REPLICATION` (the connect check's `follow` says what's missing). The slot keeps Postgres's WAL while the engine is down: on Postgres 13+ set `max_slot_wal_keep_size`, and drop it (`chronos refresh <data>/db --unfollow`, with the gateway stopped) if you turn this off. |
-| `GATEWAY_SOURCE_FILE` | unset | A file holding the Postgres URL. Copied into the data folder at each start. |
+| `GATEWAY_SOURCE_FILE` | unset | A file holding the first database's URL (a mounted secret). It is read at each engine start and handed to the engine in its environment, never copied into the data folder. |
+| `GATEWAY_ENGINE_TOKEN_FILE` | unset | A file holding the engines' admin token, 24 characters or more (a mounted secret). It is read at each start and never written to `engine.json`. Unset: the gateway makes one and keeps it in `engine.json`. |
 | `GATEWAY_TABLES` | unset | With `GATEWAY_SOURCE_FILE`: the tables to attach at the first start, comma-separated. |
 | `GATEWAY_TENANT_COLUMN` | unset | With `GATEWAY_TABLES`: the tenant column. |
+| `GATEWAY_FIELDS` | unset | With `GATEWAY_TABLES`, beside MongoDB: the fields kept as columns, comma-separated (the rest of each document is kept as `doc`). See [MongoDB](api.md#mongodb). |
 | `CHRONOS_ENGINE_URL`, `CHRONOS_ADMIN_TOKEN` | unset | Use an engine you run yourself instead of starting one. Both are needed. Then attach where that engine runs, and call `POST /v1/setup`. |
 
 **Rules and limits**
@@ -764,10 +927,13 @@ them too. Times take `60`, `60s`, `15m`, `1h` or `1d`. For limits, `0` means no 
 | Variable | Default | Meaning |
 |---|---|---|
 | `GATEWAY_POLICY` | `gateway` | Name of the merge policy runs keep to. |
-| `GATEWAY_POLICY_RULES` | `max_rows = 500, max_deletes = 0, rows_per_hour = 5000, max_age = '15 minutes', check_reads = true, require_scope = true` | The rules a change must keep to be written without a person. See below. |
+| `GATEWAY_POLICY_RULES` | `max_rows = 25, max_deletes = 0, rows_per_hour = 1000, max_age = '15 minutes', check_reads = true, require_scope = true` | The rules a change must keep to be written without a person. See below. |
 | `GATEWAY_RUN_TTL` | `1h` | How long a run, and its token, lasts. A run can ask for less (`ttl_seconds`), not more. |
 | `GATEWAY_HOLD_TTL` | `3d` | How long a held change waits for a person before it expires. |
-| `GATEWAY_APPROVAL_TTL` | `1d` | How long an approval link works, at most. An undo link in a Slack message too. |
+| `GATEWAY_APPROVAL_TTL` | `1d` | How long an approval link works, at most. |
+| `GATEWAY_OPEN_LINK_TTL` | `4h` | How long a link that whoever holds it may decide works, unless its maker asks longer with `expires_in` (up to `GATEWAY_APPROVAL_TTL`): one made for no `approver` while sign-in isn't required, as every Slack and email link is without single sign-on, and an undo link. |
+| `GATEWAY_RUN_DURABLE` | `on` | Each run's world is made durable when it is forked, so an open run keeps its work through an engine crash or a `kill -9`. Each acknowledged write of a run then waits for an fsync (shared with writes waiting at once); not measured yet. `off`: only held runs are durable (the engine does that itself), and an open run lost with the engine answers 409 `world_lost`. |
+| `GATEWAY_OPEN_LINKS` | `off` | Without single sign-on, the links Slack messages and mails carry open the change in the console, where a person signs in to decide or undo. `on`: they are links that decide by themselves, once, for whoever holds them, until `GATEWAY_OPEN_LINK_TTL`. |
 | `GATEWAY_SLACK_UNDO` | `on` | A Slack message of a merge carries a link that undoes it (once, for whoever holds it, rows changed since left alone). `off`: no link. |
 | `GATEWAY_RUN_STATEMENTS_PER_MINUTE` | `120` | SQL statements and MCP tool calls per run per minute. Past it: `429`. |
 | `GATEWAY_RUN_PROPOSES_PER_MINUTE` | `6` | Proposes per run per minute. Each one locks and compares rows in your Postgres. Past it: `429 too_many_proposes`. |
@@ -775,9 +941,11 @@ them too. Times take `60`, `60s`, `15m`, `1h` or `1d`. For limits, `0` means no 
 | `GATEWAY_RUN_MAX_ROWS` | `1000` | Rows one SQL answer returns to an agent. Longer answers are cut and marked `truncated`. |
 
 The default rules, in plain words: a change is written without a person only if it deletes no rows, changes at most
-500 rows, keeps its tenant under 5,000 changed rows an hour (counted across all its runs), was made within the last
+25 rows, keeps its tenant under 1,000 changed rows an hour (counted across all its runs), was made within the last
 15 minutes, every row it read still matches Postgres, and it declares its tenant (every gateway run does). Anything
-else is held.
+else is held. So under the default rules a run that changes up to 25 rows, deleting none, merges with no person
+seeing it (before 0.5 the defaults were 500 rows and 5,000 an hour). To hold every change, add `review_every = true`: with no AI reviewer set
+(`GATEWAY_REVIEWER_URL`), a person decides each one; with one, it decides first and may approve.
 
 The easiest way to change them: **Rules** in the console (or `PUT /v1/policy`), applied at once. Rules set there
 are kept in the gateway's store and win over `GATEWAY_POLICY_RULES`.
@@ -789,6 +957,15 @@ connect. To change them later, set the variable, restart, then apply it:
 curl -s -X POST localhost:7400/v1/setup -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{}'
 ```
 
+**Optional: held side effects.** Unset by default: effects wait in the engine's outbox. See
+[Held side effects](#held-side-effects) and [the API](api.md#effects-gateway_effects).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `GATEWAY_EFFECTS` | unset | A receiver per channel, comma-separated: `refunds=https://billing.internal/hook`, and `*=` for any other channel. |
+| `GATEWAY_EFFECTS_SECRET` | unset, required with it | What signs each delivery (`Chronos-Signature`). |
+| `GATEWAY_EFFECTS_MAX_ATTEMPTS` | `8` | Tries before an effect is given up (`dead`). |
+
 **Optional: link to Chronos Cloud.** Unset by default, and then nothing below runs. With `GATEWAY_CLOUD` set, the
 gateway opens one outbound TLS connection to Chronos Cloud so its dashboard can show reviews and send back what
 people decide there. The Postgres URL and the engine's admin token never cross that link.
@@ -797,8 +974,8 @@ people decide there. The Postgres URL and the engine's admin token never cross t
 |---|---|---|
 | `GATEWAY_CLOUD` | unset | The cloud's `https://` address. |
 | `GATEWAY_CLOUD_ENROLL` | unset | The one-time enrollment token (`cce_...`) from the dashboard, for the first start. |
-| `GATEWAY_CLOUD_ALLOW` | `read,merge,discard,undo` | What the cloud may ask for. Also `agents`, `policy`, `sql` (read-only). |
-| `GATEWAY_CLOUD_SHARE` | `diffs` | `diffs`: changed rows, less columns your labels hide. `counts`: no row leaves your network. |
+| `GATEWAY_CLOUD_ALLOW` | `read` | What the cloud may ask for. Also `merge`, `discard`, `undo` (acting on held worlds from the dashboard: `read,merge,discard,undo`), `agents`, `policy`, `sql` (read-only). |
+| `GATEWAY_CLOUD_SHARE` | `counts` | `counts`: no row leaves your network. `diffs`: changed rows, less columns your labels hide. |
 | `HTTPS_PROXY`, `NO_PROXY` | unset | A proxy for that link (HTTP CONNECT). |
 
 **Optional: single sign-on for approvers.** Unset by default: approval links work by themselves. See
@@ -813,6 +990,7 @@ people decide there. The Postgres URL and the engine's admin token never cross t
 | `GATEWAY_OIDC_GROUPS_CLAIM` | `groups` | The ID token's claim that lists a person's groups (`roles` with Entra ID app roles). |
 | `GATEWAY_OIDC_REQUIRE` | off | `on`: every approval link needs a person on the allow list, signed in. Off: only links made for an `approver`. |
 | `GATEWAY_OIDC_SESSION_TTL` | `12h` | How long a sign-in lasts. |
+| `GATEWAY_OIDC_UNVERIFIED_EMAIL` | off | A sign-in needs the provider to say `email_verified: true`, and the email is the token's `email` (never `preferred_username`). `on`, for a provider that vouches for every email but sends no `email_verified` (Entra ID): such a token is taken, and its `upn` stands in for a missing `email`. `false` is refused either way. |
 
 ### AI reviewer
 
@@ -829,6 +1007,8 @@ decide them all.
 | `GATEWAY_REVIEWER_INSTRUCTIONS` | unset | Your rules for its decisions, in words. `GATEWAY_REVIEWER_INSTRUCTIONS_FILE` reads them from a file. |
 | `GATEWAY_REVIEWER_MAX_ROWS` | `100` | The most changed rows it's shown. |
 | `GATEWAY_REVIEWER_COLUMNS` | unset | Columns whose text the model reads as it is: `leads.name,leads.stage`, `leads.*`, or `*`. Other text it sees only as a placeholder. |
+| `GATEWAY_EXPLAIN` | off | `on`: a model writes one sentence and a risk note on each held change, for the person deciding. It decides nothing. See [A sentence on each held change](#a-sentence-on-each-held-change). |
+| `GATEWAY_EXPLAIN_URL`, `GATEWAY_EXPLAIN_MODEL`, `GATEWAY_EXPLAIN_KEY` | the reviewer's | The explainer's own model. Without them it uses `GATEWAY_REVIEWER_URL`, `_MODEL` and `_KEY`. |
 | `GATEWAY_REVIEWER_AGENT` | `gateway_reviewer` | The engine agent it decides as. |
 
 ## An AI reviewer before a person
@@ -890,6 +1070,24 @@ network, use a model you run there.
 Every decision is in the engine's audit and the `merge.reviewed` webhook (`{run, world, version, verdict, reason,
 confidence, by: {reviewer, model}}`). An approval also sends `merge.landed` with `by: "reviewer"`.
 
+### A sentence on each held change
+
+With `GATEWAY_EXPLAIN=on`, a model writes, for each held change, one plain sentence on what it does ("deletes 9 of
+10 rows of accounts") and a risk note: low, medium or high, and what to check. It is for a person who isn't an
+engineer and has to decide. It never approves, rejects or changes the hold. It runs with or without the AI
+reviewer, on the reviewer's model or its own (`GATEWAY_EXPLAIN_URL`, `GATEWAY_EXPLAIN_MODEL`, `GATEWAY_EXPLAIN_KEY`).
+
+The model sees the reviewer's view of the change, read as `gateway_explainer`, an engine agent that may only read
+and has no `unmask`. That view has why it was held, counts per table, and up to 50 rows, structure only, with text
+as placeholders unless `GATEWAY_REVIEWER_COLUMNS` allows it. It never sees the agent's intent or prompt, the tenant,
+or a masked value. So text planted in a row can't put words in the sentence a person reads.
+
+The sentence is kept on the run (`outcome.explain`, with the model and the version it saw) and sent as the
+`merge.explained` webhook. It is shown in `GET /v1/runs/:id/changes` (`explain`), on the console's Review card and
+in `<chronos-approve>`, always marked "Written by a model; check the rows". It is shown only while the run is held
+at the version it was written for. A model that fails three times or answers out of form leaves no sentence: the
+hold and its approval work as before.
+
 ## Security model
 
 **Four kinds of token.** Each is 32 random bytes with a prefix. The gateway stores only their SHA-256 hashes.
@@ -899,7 +1097,7 @@ confidence, by: {reviewer, model}}`). An approval also sends `merge.landed` with
 | `cgk_` developer key | your backend | everything except a run's own SQL and MCP, and the widget's calls | until revoked (`keys revoke <id>`) |
 | `cgr_` run token | one agent | that one run: its SQL, MCP, changes, status and propose | until the run ends or its time runs out |
 | `cga_` approval token | one person | one held change, at the version it was made for, once | `GATEWAY_APPROVAL_TTL` |
-| `cgu_` undo link | whoever is in the Slack channel | undo one merged change, once, as far as its rows are unchanged | `GATEWAY_APPROVAL_TTL` |
+| `cgu_` undo link | whoever is in the Slack channel | undo one merged change, once, as far as its rows are unchanged | `GATEWAY_OPEN_LINK_TTL` |
 
 Keep the developer key in your backend only: it can start runs and approve held changes. It never reaches Postgres
 directly.
@@ -932,7 +1130,7 @@ limits to know:
 |---|---|
 | `POST /v1/connect/check` | The gateway logs in with the URL you sent and reads the catalog. No writes. The URL isn't kept. |
 | `POST /v1/connect` | The engine logs in as the gateway's role and reads the attached tables to copy them. |
-| Every `GATEWAY_REFRESH_EVERY` | The engine reads the attached tables again. |
+| Every `GATEWAY_REFRESH_EVERY` | The engine reads the attached tables again (Postgres: those its statistics say were written since the last time, and every table hourly). |
 | Every second, with `GATEWAY_FOLLOW` | The engine reads the changes since the last second from its replication slot (MongoDB: a change stream on each attached collection), then the rows they name. |
 | An agent's SQL or MCP | Nothing. It runs in the run's world. |
 | A merge (rules kept, or a person approved) | One transaction: each row the merge writes is locked and compared with Postgres, then written, and the merge is recorded in `chronos.merges`. If any row changed meanwhile, nothing is written. |
@@ -950,8 +1148,8 @@ approve anyway (`skip_read_check`), which merges without that check and is recor
 |---|---|
 | `gateway.db` | The SQLite store: token hashes, runs, approvals, events, and webhook signing secrets (needed to sign, so kept as they are). Mode 600. |
 | `secret.key` | The key that seals the engine tokens of run agents inside the store. Mode 600. |
-| `source.url` | The Postgres URL, with its password. Mode 600. |
-| `engine.json` | The engine's local port and admin token. Mode 600. |
+| `source.url` | The Postgres URL, with its password, when it came through `POST /v1/connect`. Mode 600. Not there with `GATEWAY_SOURCE_FILE`. |
+| `engine.json` | The engine's local port and admin token. Mode 600. With `GATEWAY_ENGINE_TOKEN_FILE`: the port only. |
 | `db/` | The engine's folder: the copy of the attached tables and the runs' worlds. |
 | `engine.log` | The engine's output. |
 
@@ -959,32 +1157,67 @@ Anyone who takes this host can act as the gateway's Postgres role. That is why t
 in `role_sql`, never an owner's or a superuser's.
 
 **On the network.** The engine listens on `127.0.0.1` only. The gateway listens on `127.0.0.1:7400` unless you
-change it, over plain HTTP. Tokens travel in headers, so put TLS in front (nginx, Caddy, your load balancer) before
-anything on another machine calls it, and set `GATEWAY_PUBLIC_URL` to the `https://` address. The gateway logs a
-warning when it listens beyond loopback with an `http://` public URL.
+change it. Tokens travel in headers, so on any other address it needs TLS: its own (`GATEWAY_TLS_CERT` and
+`GATEWAY_TLS_KEY`), or a proxy in front (nginx, Caddy, your load balancer) with `GATEWAY_ALLOW_PLAIN_HTTP=on`. Without
+either it refuses to start. Set `GATEWAY_PUBLIC_URL` to the `https://` address.
 
-**Downloads.** The installer checks every binary against its release's `SHA256SUMS`. Releases are signed with cosign (keyless) from 0.2.6: `CHRONOS_VERIFY=1` makes the installer check the signatures too. The
+**To your database.** With no `sslmode` in its URL, the gateway connects to a Postgres on another machine with
+`sslmode=verify-full` (the certificate checked against the system's CAs, for the host named), and to a MySQL or
+MariaDB with `ssl-mode=VERIFY_IDENTITY`; on this machine, `prefer` and `PREFERRED`. The engine gets the same URL. An
+explicit `prefer`, `require` or `allow` to another machine still works and logs a warning: it encrypts, but a machine
+in between can pose as the database. For a provider with its own CA (Amazon RDS, Cloud SQL, a private CA), add
+`sslrootcert=<file.pem>` (RDS: its `global-bundle.pem`); `sslmode=disable` turns TLS off.
+
+**Downloads.** The installer checks every binary against its release's `SHA256SUMS`. Releases are signed with cosign (keyless) from 0.2.6: the installer checks the signatures whenever cosign is installed (`CHRONOS_VERIFY=1` requires it). The image's build checks the engine's signature before bundling it. The
 image is pushed with build provenance and an SBOM.
 
 ## Running it in production
 
+What the gateway adds to each statement, how long a run takes to open, and merges a second: no figures are
+published yet. Measure them on your own load before you rely on them.
+
 - **TLS:** see [On the network](#security-model) above.
 - **Health:** `GET /health` answers `{"ok": true}` without a token. `GET /v1/status` (with a key) also says whether
   the engine is healthy.
+- **Metrics:** `GET /metrics` is Prometheus text: `chronos_gateway_runs{source, status}`,
+  `chronos_gateway_held_oldest_seconds{source}`, `chronos_gateway_events{type}` (the events the store keeps, so
+  `merge.landed`, `merge.conflict` and the rest; it falls back as old events are pruned),
+  `chronos_gateway_webhook_deliveries{status}`, `chronos_gateway_effects{status}` and
+  `chronos_gateway_approver_emails_total{result}`, then the engine's own series, each named `chronos_engine_...`.
+  With `GATEWAY_METRICS_TOKEN` set, only with `Authorization: Bearer <it>`. Without it: a developer key
+  (`Authorization: Bearer cgk_...`), or a request from this machine when the gateway listens on loopback and no proxy
+  forwarded it (`X-Forwarded-For`, `Forwarded`). `GATEWAY_METRICS=open` opens it to anyone who reaches the gateway.
 - **Logs:** service: `journalctl -u chronos-gateway`. Docker: `docker logs chronos-gateway`. The engine writes to
   `engine.log` in the data folder (`/var/lib/chronos-gateway/engine.log`; in Docker,
   `docker cp chronos-gateway:/data/engine.log .`).
-- **Backups:** back up the data folder along with your Postgres. It holds the store, the keys and the engine's
-  folder. For a consistent copy, stop the gateway first:
+- **Backups:** `chronos-gateway backup <dir>`, with the same settings as the service (`GATEWAY_DATA`), while it
+  runs. It writes the store (`store.db`, a consistent copy made with SQLite's `VACUUM INTO`), each engine's folder
+  (`db/`: a running engine copies it itself; a stopped one's is copied as it is), `secret.key` (without it the
+  store's sealed secrets can't be opened), the engine's token file, and `manifest.json` (gateway and engine
+  versions, when). `<dir>` must be new or empty. A store in Postgres (`GATEWAY_STORE_URL`) isn't in it: back that up
+  with `pg_dump`. Keep the backup as safe as the data folder: it holds the keys.
 
   ```bash
-  sudo systemctl stop chronos-gateway
-  sudo tar -C /var/lib -czf chronos-gateway-backup.tar.gz chronos-gateway
-  sudo systemctl start chronos-gateway
+  # installer with --service: as its user, into a folder that user can write
+  sudo install -d -o chronos-gateway -m 700 /var/backups/chronos-gateway
+  sudo -u chronos-gateway env GATEWAY_DATA=/var/lib/chronos-gateway \
+    chronos-gateway backup /var/backups/chronos-gateway/$(date +%F)
   ```
 
-- **Large tables:** each refresh reads the attached tables in full. On big tables, refresh less often
-  (`GATEWAY_REFRESH_EVERY`).
+  To restore: stop the gateway, `chronos-gateway restore <dir>` into an empty `GATEWAY_DATA` (it refuses one with
+  anything in it), then start it. Back up your Postgres too: the gateway's backup is its record, not your data.
+
+- **Large tables:** the first connect reads every attached table whole. A refresh reads each table again, except
+  that beside Postgres (engine 0.8.0 and later) it first asks Postgres's statistics (`pg_stat_user_tables`) which tables
+  had a write since the last refresh, and skips the rows of the rest (it still checks their columns). Every table is
+  read whole at least once an hour, and whenever `track_counts` is off. Postgres's statistics can trail a commit by
+  about a second, so a change that close to a refresh can wait for the next one. Beside MySQL and MariaDB (engine 0.8.0 and
+  later) the timer skips the same way by each table's `UPDATE_TIME`; partitioned MySQL tables, and
+  MongoDB collections, are read whole on every refresh. On big tables, follow the changes (`GATEWAY_FOLLOW=on`, which makes the timer
+  refresh hourly unless `GATEWAY_REFRESH_EVERY` says otherwise), or refresh less often.
+- **Merges into one database run one at a time:** each is one transaction that locks and compares its rows, and the
+  gateway's store is one connection. That is a design limit, not a queue you can widen; measure your own
+  load before relying on many merges a second.
 - **Tracing:** set `OTEL_EXPORTER_OTLP_ENDPOINT` to an OpenTelemetry collector (or a vendor's OTLP/HTTP endpoint,
   with its key in `OTEL_EXPORTER_OTLP_HEADERS`) and the gateway sends a span for each request, named by its route
   (`POST /v1/runs/:id/approve`) with its status, a span for each call to the engine inside it, and one for each
@@ -992,9 +1225,10 @@ image is pushed with build provenance and an SBOM.
   to `chronos-gateway`. Unset, nothing is sent.
 - **Audit trail to a SIEM:** every run, hold, approval, merge and rejection is an event. Point a webhook at your
   log pipeline (each delivery is signed, see [Approve a held change](#approve-a-held-change)), or read them with `GET /v1/events`.
-- **Staying up:** run one gateway per data folder. The store and the engine's folder are on local disk, and the
-  engine holds a lock on its folder, so two gateways can't share one. Keep it available by restarting it fast, on
-  the same data:
+- **Staying up:** with the defaults, run one gateway per data folder: the store and the engine's folder are on local
+  disk, and the engine holds a lock on its folder, so a second gateway can't start on it. To run several, use the
+  shared store in [Several gateways](#several-gateways-high-availability) below. With one gateway, keep it available
+  by restarting it fast, on the same data:
   - **A machine:** the service unit restarts it if it fails (`Restart=on-failure`).
   - **Containers:** run one replica with the data folder on a volume that can move to another node (Kubernetes: a
     StatefulSet of 1 with a PersistentVolumeClaim; ECS: EFS or an EBS volume).
@@ -1021,7 +1255,8 @@ before you rely on it.
 
 ## Upgrading
 
-Back up the data folder first. Upgrades keep settings, data and keys.
+Back up first (`chronos-gateway backup <dir>`, see [Running it in production](#running-it-in-production)). Upgrades
+keep settings, data and keys.
 
 | Install | Upgrade |
 |---|---|
@@ -1040,6 +1275,21 @@ The bundled engine answers `--version` too:
 | Installer, binaries only | `~/.local/lib/chronos-gateway/chronos --version` |
 | Docker | `docker exec chronos-gateway chronos --version` |
 | Helm | `kubectl -n chronos exec statefulset/chronos-gateway -- chronos --version` |
+
+### Rolling back
+
+The engine's data format only goes forward: once a newer engine has opened its folder, an older engine can't open
+it. So a rollback is a restore of the backup made before the upgrade:
+
+1. Stop the gateway.
+2. Move the data folder aside (keep it until the rollback works), and make an empty one in its place.
+3. `chronos-gateway restore <the backup from before the upgrade>`.
+4. Install the old version (the installer with `CHRONOS_GATEWAY_VERSION`, the old image tag, the old chart), and
+   start it. Check `chronos-gateway --version` and the engine's.
+
+What the gateway recorded after the upgrade (runs, approvals, merges, keys made since) is not in the old backup, so
+it is gone from the gateway's record. Merges that landed are in your database all the same, and their webhooks went
+out; only the gateway's history of them is lost.
 
 ## Uninstalling
 
@@ -1082,7 +1332,9 @@ drop them.
 | Approve: `409 reads_changed` | Rows the run read changed after it began (an app changed them in Postgres, or another run merged), or a table it read without a narrowing filter has more than 100,000 rows to check. Nothing was written. Reject it and start a new run, or approve with `skip_read_check: true` (the console and the approval page ask) to merge without that check: the rows it changed are still checked. |
 | Approval link: `410 expired` or `409 used` | Make a new link with `POST /v1/runs/:id/approvals`. |
 | The widget doesn't load or its calls fail | The browser must reach `GATEWAY_PUBLIC_URL`, and your site's origin must be in `GATEWAY_ALLOWED_ORIGINS`. |
-| Log warning "listening on 0.0.0.0:7400 over plain HTTP" in Docker | Expected inside the container. It is fine while the port is published to `127.0.0.1` only. Put TLS in front and set an `https://` `GATEWAY_PUBLIC_URL` before exposing it. |
+| Log warning "listening on 0.0.0.0:7400 over plain http" in Docker | Expected inside the container (the image sets `GATEWAY_ALLOW_PLAIN_HTTP=on`). It is fine while the port is published to `127.0.0.1` only. Put TLS in front and set an `https://` `GATEWAY_PUBLIC_URL` before exposing it. |
+| It won't start: "GATEWAY_LISTEN ... is reachable from other machines, over plain http" | Give it TLS (`GATEWAY_TLS_CERT`, `GATEWAY_TLS_KEY`), listen on `127.0.0.1`, or, behind a TLS proxy, set `GATEWAY_ALLOW_PLAIN_HTTP=on`. |
+| After upgrading, a certificate error connecting to the database | A URL without `sslmode` to another machine now checks the certificate. Add `sslrootcert=<CA.pem>` for a provider's own CA, or set the `sslmode` you had (`require`) explicitly. |
 | Installer: "doesn't run on this machine; nothing was installed" | The x86-64 build needs an x86-64-v2 CPU. Use the Docker image on another host. |
 | Installer: "no macOS build of the gateway yet" | Use Docker on macOS. |
 
@@ -1090,11 +1342,14 @@ Questions and bug reports: [issues](https://github.com/2090-labs/chronos-gateway
 
 ## License
 
-Chronos Gateway is under the Business Source License 1.1 ([`LICENSE`](LICENSE)). In short:
+Chronos Gateway is under the Functional Source License 1.1, ALv2 Future License (FSL-1.1-ALv2;
+[`LICENSE`](LICENSE), with [`NOTICE`](NOTICE)). You may use, change, build on and redistribute it free of charge,
+including in production, inside your company and in free or open-source projects. The one limit: you may not make it
+available to others in a commercial product or service that substitutes for it or offers the same functionality,
+such as a hosted gateway service. Each release becomes Apache-2.0 two years after it is published. Releases up to
+0.4.4 were under the Business Source License 1.1 and stay so. The Python and TypeScript clients are under the MIT
+License.
 
-- You may use it in production, for your own products and your own company.
-- You may not offer it to third parties as a hosted or managed service.
-- Four years after each version is published, that version becomes Apache License 2.0.
-
-The `LICENSE` file is the binding text. The engine it bundles (`chronos`) is a separate project with its own
-license, in [its repository](https://github.com/2090-labs/Chronos-DB).
+The engine the gateway bundles and runs (`chronos`) is a separate work under its own licence (the Functional Source License, FSL-1.1-ALv2; engine releases up to 0.7.0 are under the Business Source License 1.1), in
+[its repository](https://github.com/2090-labs/Chronos-DB). Its licence governs the engine binary in the release image
+and in managed mode.

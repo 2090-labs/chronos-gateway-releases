@@ -1,0 +1,8 @@
+Chronos Gateway
+Copyright 2026 Abhishek DG
+
+This product is licensed under the Functional Source License 1.1, ALv2 Future License (FSL-1.1-ALv2; see LICENSE).
+
+The release image and the managed mode run the Chronos engine (`chronos`), a separate work licensed under the
+Functional Source License 1.1, ALv2 Future License (releases up to 0.7.0: the Business Source License 1.1):
+https://github.com/2090-labs/Chronos-DB

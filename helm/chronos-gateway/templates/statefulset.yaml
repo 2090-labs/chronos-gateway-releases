@@ -52,6 +52,8 @@ spec:
           env:
             - { name: GATEWAY_DATA, value: /data }
             - { name: GATEWAY_LISTEN, value: "0.0.0.0:7400" }
+            # plain http inside the cluster: TLS ends at the ingress
+            - { name: GATEWAY_ALLOW_PLAIN_HTTP, value: "on" }
             {{- if .Values.ha.enabled }}
             # the store every gateway shares, and how they reach each other (the leader's address goes in its lease)
             - name: GATEWAY_STORE_URL
@@ -69,7 +71,7 @@ spec:
             - { name: GATEWAY_ALLOWED_ORIGINS, value: {{ join "," . | quote }} }
             {{- end }}
             {{- if include "gateway.hasPostgres" . }}
-            # the Postgres URL: a file from the Secret, copied by the gateway into /data (600); never an env value
+            # the Postgres URL: a file from the Secret, read at each engine start and never copied into /data
             - { name: GATEWAY_SOURCE_FILE, value: /secrets/postgres/postgres-url }
             {{- with .Values.postgres.tables }}
             - { name: GATEWAY_TABLES, value: {{ join "," . | quote }} }
@@ -80,6 +82,10 @@ spec:
             {{- end }}
             {{- if .Values.postgres.follow }}
             - { name: GATEWAY_FOLLOW, value: "on" }
+            {{- end }}
+            {{- if .Values.engineToken.existingSecret }}
+            # the engine's admin token: a file from the Secret, never written into /data
+            - { name: GATEWAY_ENGINE_TOKEN_FILE, value: /secrets/engine-token/engine-token }
             {{- end }}
             {{- with .Values.sso }}
             {{- if .issuer }}
@@ -131,6 +137,9 @@ spec:
             {{- if include "gateway.hasPostgres" . }}
             - { name: postgres, mountPath: /secrets/postgres, readOnly: true }
             {{- end }}
+            {{- if .Values.engineToken.existingSecret }}
+            - { name: engine-token, mountPath: /secrets/engine-token, readOnly: true }
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
@@ -147,6 +156,14 @@ spec:
             defaultMode: 0440
             items:
               - { key: postgresUrl, path: postgres-url }
+        {{- end }}
+        {{- with .Values.engineToken.existingSecret }}
+        - name: engine-token
+          secret:
+            secretName: {{ . | quote }}
+            defaultMode: 0440
+            items:
+              - { key: engineToken, path: engine-token }
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}

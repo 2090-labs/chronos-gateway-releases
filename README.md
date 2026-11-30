@@ -11,7 +11,7 @@ Beside Postgres, MySQL, MariaDB and MongoDB.
 [![Image](https://img.shields.io/badge/ghcr.io-chronos--gateway-2c2c2c?style=flat-square&labelColor=050505&logo=docker&logoColor=f2f2ee)](https://github.com/users/Abhishekxdg/packages/container/package/chronos-gateway)
 [![Postgres 12+](https://img.shields.io/badge/Postgres-12%2B-2c2c2c?style=flat-square&labelColor=050505&logo=postgresql&logoColor=f2f2ee)](GUIDE.md#requirements)
 [![MySQL, MariaDB, MongoDB](https://img.shields.io/badge/also-MySQL%20%C2%B7%20MariaDB%20%C2%B7%20MongoDB-2c2c2c?style=flat-square&labelColor=050505)](GUIDE.md#other-databases)
-[![License: BUSL-1.1](https://img.shields.io/badge/license-BUSL--1.1-2c2c2c?style=flat-square&labelColor=050505)](LICENSE)
+[![License: FSL-1.1-ALv2](https://img.shields.io/badge/license-FSL--1.1--ALv2-2c2c2c?style=flat-square&labelColor=050505)](LICENSE)
 
 [**Deploy in 1 minute**](#deploy-in-1-minute) · [**Try it in 5**](#your-first-agent-in-5-minutes) ·
 [**Setup guide**](GUIDE.md) · [**API**](GUIDE.md#api-at-a-glance) ·
@@ -59,9 +59,10 @@ and one gateway can serve several databases: [Other databases](GUIDE.md#other-da
 
 1. **Start a run** for one tenant. You get a token to hand the agent.
 2. **The agent works** over SQL or MCP, in its own world: a copy holding only that tenant's rows.
-3. **Propose.** Within your rules (by default: no deletes, at most 500 rows), it's written to Postgres in one checked
-   transaction. Otherwise it's **held** for a person: your team through the API, or your own end user through a
-   drop-in `<chronos-approve>` widget.
+3. **Propose.** Within your rules (by default: no deletes, at most 25 rows), it's written to Postgres in one checked
+   transaction, with no person. Otherwise it's **held** for a person: your team through the API, or your own end user
+   through a drop-in `<chronos-approve>` widget. To hold every change, set `review_every = true` in the rules (with an
+   AI reviewer set, it sees each one first and may approve it).
 4. **Webhooks** tell your backend what landed, what's held, and what conflicted.
 
 <p align="center"><img src="docs/assets/readme/run-on-the-wire.png" alt="One run as a sequence between your backend, the gateway, the agent, Postgres and the end user. The backend starts a run for tenant 42 and a world opens with that tenant's rows only. The agent gets an hour-long run token with no Postgres credential, and reads and writes its world over SQL or MCP. The backend proposes. Within the rules, the gateway writes one checked transaction to Postgres. If a rule is broken, the end user is asked through the chronos-approve widget, and on Approve the change is written, checked. A merge.landed webhook goes back to the backend." width="820"></p>
@@ -110,7 +111,7 @@ Leave out the domain and `--profile https` to run it on this machine only.
 
 ```bash
 helm install chronos-gateway \
-  https://github.com/2090-labs/chronos-gateway-releases/releases/download/v0.4.4/chronos-gateway-0.4.4.tgz \
+  https://github.com/2090-labs/chronos-gateway-releases/releases/download/v0.5.0/chronos-gateway-0.5.0.tgz \
   --namespace chronos --create-namespace
 kubectl -n chronos logs statefulset/chronos-gateway | grep -A4 'Set up Chronos Gateway'   # a setup code
 kubectl -n chronos port-forward svc/chronos-gateway 7400:7400   # then open http://localhost:7400/console
@@ -192,6 +193,9 @@ curl -s localhost:7400/v1/runs/$RUN/sql -H "Authorization: Bearer $RUN_TOKEN" -H
 ```
 
 MCP agents (Claude Code, the Claude Agent SDK, any MCP client) point at `mcp_url` with the same token instead.
+Give a coding agent [`agents/SKILL.md`](agents/SKILL.md) (an Agent Skill) or paste [`agents/AGENTS.md`](agents/AGENTS.md)
+into your `AGENTS.md` or `CLAUDE.md`: work in the run, propose, stop at a hold, never approve its own change. They
+ask the model; the gateway is what enforces it.
 
 **5. Propose it.** A delete breaks the default rules, so it's held for a person:
 
@@ -263,13 +267,15 @@ More in [Use it from your code](GUIDE.md#use-it-from-your-code) and
 - **Works with the database you run.** Postgres 12 or newer, wherever it's hosted: tested on 12 to 18, Supabase
   (through its pooler) and Neon (pooled or direct, and waking from a suspend). From 0.3.0 also MySQL 8.0+,
   MariaDB 10.5+ and MongoDB 5.0+ (a replica set). [What each one supports](GUIDE.md#other-databases).
+- **What a run can't do.** Change a table's shape (make it in your database; the next refresh takes it), or write
+  MySQL's dialect: a run speaks Postgres's SQL beside every database. [More](GUIDE.md#what-a-run-cant-do).
 
 ## Docs
 
 | | |
 |---|---|
 | **Set it up** | [Requirements](GUIDE.md#requirements) · [Install](GUIDE.md#install) · [Set it up in the console](GUIDE.md#set-it-up-in-the-console) · [Your first key](GUIDE.md#your-first-key) · [Connect your Postgres](GUIDE.md#connect-your-postgres) · [Other databases](GUIDE.md#other-databases) |
-| **Use it** | [Run an agent](GUIDE.md#run-an-agent) · [Approve a held change](GUIDE.md#approve-a-held-change) · [The console](GUIDE.md#the-console) · [Use it from your code](GUIDE.md#use-it-from-your-code) · [API at a glance](GUIDE.md#api-at-a-glance) |
+| **Use it** | [Run an agent](GUIDE.md#run-an-agent) · [Agent skill](agents/SKILL.md) · [Approve a held change](GUIDE.md#approve-a-held-change) · [The console](GUIDE.md#the-console) · [Use it from your code](GUIDE.md#use-it-from-your-code) · [API at a glance](GUIDE.md#api-at-a-glance) |
 | **Run it for real** | [Configuration](GUIDE.md#configuration) · [Security model](GUIDE.md#security-model) · [Running it in production](GUIDE.md#running-it-in-production) · [Upgrading](GUIDE.md#upgrading) · [Troubleshooting](GUIDE.md#troubleshooting) |
 | **The engine underneath** | [Chronos DB](https://github.com/2090-labs/Chronos-DB) · [Chronos DB docs](https://chronosdb-docs.vercel.app/) · [Attach to Postgres](https://chronosdb-docs.vercel.app/guides/attach-postgres) |
 
@@ -286,8 +292,8 @@ own when you'd rather drive it directly, over the Postgres wire protocol or MCP:
 
 ## Status
 
-Early: 0.4.4, on Chronos DB 0.6.2. Beside Postgres, and from 0.3.0 MySQL, MariaDB and MongoDB, with undo. Try it on a staging copy of your database first, and
+Early: 0.5.0, on Chronos DB 0.9.0. Beside Postgres, and from 0.3.0 MySQL, MariaDB and MongoDB, with undo. Try it on a staging copy of your database first, and
 [open an issue](https://github.com/2090-labs/chronos-gateway-releases/issues) when something surprises you.
 
-Source-available under [BUSL-1.1](LICENSE). Downloads are the installer, static Linux binaries (x86-64 and arm64)
+Licensed under the [Functional Source License, FSL-1.1-ALv2](LICENSE): free for any use, including in production, inside your company and in free or open projects, except offering it to others in a competing commercial product or service, such as a hosted gateway; each release becomes Apache-2.0 two years after it is published. The engine it bundles is under its own licence (the Functional Source License, FSL-1.1-ALv2; engine releases up to 0.7.0 are under the Business Source License 1.1). Downloads are the installer, static Linux binaries (x86-64 and arm64)
 and the image `ghcr.io/abhishekxdg/chronos-gateway` (amd64 and arm64).

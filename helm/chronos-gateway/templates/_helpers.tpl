@@ -72,6 +72,6 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- range $k, $v := .Values.env -}}
 {{- if not (hasPrefix "GATEWAY_" $k) -}}{{- fail (printf "env.%s: env takes GATEWAY_* settings only (use extraEnv for anything else)" $k) -}}{{- end -}}
-{{- if has $k (list "GATEWAY_DATA" "GATEWAY_LISTEN" "GATEWAY_SOURCE_FILE") -}}{{- fail (printf "env.%s is set by the chart" $k) -}}{{- end -}}
+{{- if has $k (list "GATEWAY_DATA" "GATEWAY_LISTEN" "GATEWAY_SOURCE_FILE" "GATEWAY_ENGINE_TOKEN_FILE") -}}{{- fail (printf "env.%s is set by the chart" $k) -}}{{- end -}}
 {{- end -}}
 {{- end -}}

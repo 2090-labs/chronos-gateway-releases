@@ -20,8 +20,8 @@ publicUrl: ""
 allowedOrigins: []
 
 # Optional: connect Postgres at the first start instead of in the console. The URL is mounted as a file
-# (GATEWAY_SOURCE_FILE), never an environment value, and is copied into the data folder at each start (so a new
-# password in the Secret is picked up at the next restart).
+# (GATEWAY_SOURCE_FILE), never an environment value of the gateway, and is read from there at each engine start, never
+# copied into the data folder (so a new password in the Secret is picked up at the next restart).
 postgres:
   # a Secret of your own with the URL under the key postgresUrl:
   #   kubectl create secret generic chronos-postgres --from-file=postgresUrl=postgres-url.txt
@@ -34,6 +34,13 @@ postgres:
   tenantColumn: ""
   # also take Postgres's changes about a second after they commit (a logical replication slot; see GUIDE.md)
   follow: false
+
+# Optional: the engine's admin token from a Secret of your own, under the key engineToken (24 characters or more:
+# `openssl rand -hex 24`), mounted as a file (GATEWAY_ENGINE_TOKEN_FILE) and read at each start. Empty: the gateway
+# makes one and keeps it in the data folder (engine.json, 600). With ha.enabled, every replica mounts the same Secret.
+#   kubectl create secret generic chronos-engine-token --from-literal=engineToken="$(openssl rand -hex 24)"
+engineToken:
+  existingSecret: ""
 
 # Optional: single sign-on (OpenID Connect) for approvers and the console. Register <publicUrl>/sso/callback as the
 # redirect URI at your provider. Needs an https:// publicUrl (or the ingress, with TLS).

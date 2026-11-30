@@ -720,7 +720,7 @@ With SSO set up:
   gateway's client for them) or `{"session": ...}` (their sign-in here). Or have the person make a key for their
   agent with `POST /v1/keys/personal` while signed in: it starts runs only, every run is theirs, and it expires
   (8 hours unless less is asked). A plain name is kept as unverified, and refused with `GATEWAY_OIDC_REQUIRE=on`. See
-  [the API](api.md#who-launched-a-run).
+  [the API](https://chronos.2090.tech/docs/gateway-api).
 
 A sign-in lasts 12 hours (`GATEWAY_OIDC_SESSION_TTL`). It is a cookie (`HttpOnly`, `SameSite=Lax`, and `Secure`
 when `GATEWAY_PUBLIC_URL` is `https://`). The gateway keeps only its hash, and checks the person against the allow
@@ -786,7 +786,7 @@ The receiver (yours: the gateway sends no mail itself) gets one JSON `POST` per 
 It answers 2xx once it has sent the email; anything else, or no answer, is tried again after 10 s, 1 min, 5 min,
 30 min, 2 h and 6 h, then given up (`dead`) after `GATEWAY_EFFECTS_MAX_ATTEMPTS` (8). An answer lost on the way can
 bring the same effect twice: drop a repeat by its `Idempotency-Key`. A 30-line receiver in Python is in
-[`docs/examples/refund-email/receiver.py`](docs/examples/refund-email/receiver.py). Its check, and the same in TypeScript:
+[`docs/examples/refund-email/receiver.py`](https://github.com/2090-labs/chronos-gateway-releases/blob/main/docs/examples/refund-email/receiver.py). Its check, and the same in TypeScript:
 
 ```python
 from chronos_gateway import verify_signature
@@ -801,7 +801,7 @@ const ok = await verifySignature(secret, req.headers["chronos-signature"], rawBo
 `GET /v1/effects?status=pending|delivered|dead` lists them: attempts, the last error, when it is tried next, and the
 receiver's answer kept as the receipt. Undoing the run later puts the order back as it was but lists the email in
 `effects_not_undone` (and in `GET /v1/runs/:id/undo`): it was sent. To leave time to take one back unsent, give the
-policy an `effects_delay`. Effects run on the leader alone with [high availability](docs/high-availability.md), and each is
+policy an `effects_delay`. Effects run on the leader alone with [high availability](https://github.com/2090-labs/chronos-gateway-releases/blob/main/docs/high-availability.md), and each is
 delivered at least once, never before its change is approved.
 
 ## The console
@@ -919,7 +919,7 @@ them too. Times take `60`, `60s`, `15m`, `1h` or `1d`. For limits, `0` means no 
 | `GATEWAY_ENGINE_TOKEN_FILE` | unset | A file holding the engines' admin token, 24 characters or more (a mounted secret). It is read at each start and never written to `engine.json`. Unset: the gateway makes one and keeps it in `engine.json`. |
 | `GATEWAY_TABLES` | unset | With `GATEWAY_SOURCE_FILE`: the tables to attach at the first start, comma-separated. |
 | `GATEWAY_TENANT_COLUMN` | unset | With `GATEWAY_TABLES`: the tenant column. |
-| `GATEWAY_FIELDS` | unset | With `GATEWAY_TABLES`, beside MongoDB: the fields kept as columns, comma-separated (the rest of each document is kept as `doc`). See [MongoDB](api.md#mongodb). |
+| `GATEWAY_FIELDS` | unset | With `GATEWAY_TABLES`, beside MongoDB: the fields kept as columns, comma-separated (the rest of each document is kept as `doc`). See [MongoDB in the API](https://chronos.2090.tech/docs/gateway-api). |
 | `CHRONOS_ENGINE_URL`, `CHRONOS_ADMIN_TOKEN` | unset | Use an engine you run yourself instead of starting one. Both are needed. Then attach where that engine runs, and call `POST /v1/setup`. |
 
 **Rules and limits**
@@ -958,7 +958,7 @@ curl -s -X POST localhost:7400/v1/setup -H "Authorization: Bearer $KEY" -H 'Cont
 ```
 
 **Optional: held side effects.** Unset by default: effects wait in the engine's outbox. See
-[Held side effects](#held-side-effects) and [the API](api.md#effects-gateway_effects).
+[Held side effects](#held-side-effects) and [the API](https://chronos.2090.tech/docs/gateway-api).
 
 | Variable | Default | Meaning |
 |---|---|---|

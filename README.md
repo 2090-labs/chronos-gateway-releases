@@ -111,7 +111,7 @@ Leave out the domain and `--profile https` to run it on this machine only.
 
 ```bash
 helm install chronos-gateway \
-  https://github.com/2090-labs/chronos-gateway-releases/releases/download/v0.5.1/chronos-gateway-0.5.1.tgz \
+  https://github.com/2090-labs/chronos-gateway-releases/releases/download/v0.5.2/chronos-gateway-0.5.2.tgz \
   --namespace chronos --create-namespace
 kubectl -n chronos logs statefulset/chronos-gateway | grep -A4 'Set up Chronos Gateway'   # a setup code
 kubectl -n chronos port-forward svc/chronos-gateway 7400:7400   # then open http://localhost:7400/console
@@ -292,7 +292,7 @@ own when you'd rather drive it directly, over the Postgres wire protocol or MCP:
 
 ## Status
 
-Early: 0.5.1, on Chronos DB 0.9.1. Beside Postgres, and from 0.3.0 MySQL, MariaDB and MongoDB, with undo. Try it on a staging copy of your database first, and
+Early: 0.5.2, on Chronos DB 0.9.1. Beside Postgres, and from 0.3.0 MySQL, MariaDB and MongoDB, with undo. Try it on a staging copy of your database first, and
 [open an issue](https://github.com/2090-labs/chronos-gateway-releases/issues) when something surprises you.
 
 Licensed under the [Functional Source License, FSL-1.1-ALv2](LICENSE): free for any use, including in production, inside your company and in free or open projects, except offering it to others in a competing commercial product or service, such as a hosted gateway; each release becomes Apache-2.0 two years after it is published. The engine it bundles is under its own licence (the Functional Source License, FSL-1.1-ALv2; engine releases up to 0.7.0 are under the Business Source License 1.1). Downloads are the installer, static Linux binaries (x86-64 and arm64)
